@@ -1,0 +1,270 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<title>손끝 꽃밭 피아노</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Gowun+Dodum&family=Nanum+Pen+Script&display=swap" rel="stylesheet">
+<style>
+/*
+VOICE: 다정하고 마법 같은 — 아이들이 손을 흔들면 꽃이 피는 순간
+IDEA: 손끝이 꽃줄기 끝이 되는 정원 실로폰 (도레미 무지개 8칸)
+PICTURE: 화면 전체가 카메라(또는 저녁 정원 하늘) + 손끝까지 자라는 꽃줄기
+COLOUR: 음악 시간의 도레미 무지개색, 밤하늘 남색 바탕
+TYPE: Nanum Pen Script(손글씨 문구) + Gowun Dodum(버튼)
+*/
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%;overflow:hidden;background:#0d1230;color:#fff;font-family:'Gowun Dodum',system-ui,sans-serif;touch-action:none;-webkit-user-select:none;user-select:none}
+#stage{position:fixed;inset:0;width:100%;height:100%;display:block}
+video{display:none}
+#caption{position:fixed;top:max(72px,calc(env(safe-area-inset-top) + 64px));left:0;right:0;text-align:center;font-family:'Nanum Pen Script',cursive;font-size:clamp(28px,5vw,52px);text-shadow:0 2px 12px rgba(0,0,0,.45);pointer-events:none;opacity:.92;transition:opacity .6s}
+#bar{position:fixed;right:12px;top:max(12px,env(safe-area-inset-top));display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;z-index:5}
+#bar button{font:inherit;font-size:15px;min-height:44px;padding:0 16px;border-radius:22px;border:1px solid rgba(255,255,255,.35);background:rgba(13,18,48,.55);color:#fff;backdrop-filter:blur(6px);cursor:pointer}
+#bar button:focus-visible,#start button:focus-visible{outline:3px solid #ffd23f;outline-offset:2px}
+#status{position:fixed;left:50%;transform:translateX(-50%);bottom:62px;font-size:15px;padding:10px 14px;border-radius:14px;background:rgba(13,18,48,.7);max-width:min(90vw,520px);text-align:center;z-index:5}
+#status:empty{display:none}
+#start{position:fixed;inset:0;display:grid;place-items:center;background:radial-gradient(ellipse at 50% 110%,#2b5f3f 0%,#18284f 45%,#0d1230 100%);z-index:10;padding:24px;text-align:center}
+#start h1{font-family:'Nanum Pen Script',cursive;font-weight:400;font-size:clamp(52px,10vw,96px);line-height:1}
+#start p{font-size:18px;opacity:.85;margin:14px auto 30px;max-width:30em;line-height:1.6}
+#start .row{display:flex;gap:14px;justify-content:center;flex-wrap:wrap}
+#start button{font:inherit;font-size:22px;min-height:64px;padding:0 30px;border-radius:32px;border:0;cursor:pointer;color:#14163a;background:#ffd23f;box-shadow:0 6px 0 #c99a00}
+#start button.alt{background:#fff;box-shadow:0 6px 0 #b9bfd6}
+#start .notes{margin-top:28px;display:flex;gap:6px;justify-content:center}
+#start .notes span{width:34px;height:34px;border-radius:50%;display:grid;place-items:center;font-size:14px;color:#14163a;font-weight:700}
+.hide{display:none!important}
+</style>
+</head>
+<body>
+<video id="cam" playsinline muted></video>
+<canvas id="stage"></canvas>
+<div id="caption" class="hide">우리가 만든 아름다운 꽃밭이에요</div>
+<div id="status"></div>
+<div id="bar" class="hide">
+  <button id="bFinger">손가락: 모두</button>
+  <button id="bZones">칸 숨기기</button>
+  <button id="bClear">꽃 지우기</button>
+  <button id="bFull">전체 화면</button>
+</div>
+<div id="start">
+  <div>
+    <h1>손끝 꽃밭 피아노</h1>
+    <p>손을 카메라 앞에서 움직여 보세요.<br>손가락이 있는 자리에 따라 <b>도·레·미·파·솔·라·시·도</b> 소리가 나고 꽃이 피어나요.</p>
+    <div class="row">
+      <button id="goCam">📷 카메라로 시작</button>
+      <button id="goTouch" class="alt">👆 터치로 시작</button>
+    </div>
+    <div class="notes" id="dots"></div>
+  </div>
+</div>
+
+<script type="module">
+const NOTES = ['도','레','미','파','솔','라','시','도'];
+const FREQ  = [261.63,293.66,329.63,349.23,392.00,440.00,493.88,523.25];
+const COLOR = ['#ff5c7a','#ff9f43','#ffd23f','#6fdc8c','#4cc9f0','#4d7cfe','#b388ff','#ff8fd8'];
+const FLOWER= ['🌹','🌷','🌼','🌿','🌻','💎','🪻','🌸'];
+const TIPS_ALL = [4,8,12,16,20], TIPS_INDEX = [8];
+
+const $ = id => document.getElementById(id);
+const cv = $('stage'), g = cv.getContext('2d'), video = $('cam');
+$('dots').innerHTML = NOTES.map((n,i)=>`<span style="background:${COLOR[i]}">${n}</span>`).join('');
+
+let W=0, H=0, DPR=1;
+function resize(){ DPR=Math.min(window.devicePixelRatio||1,2); W=innerWidth; H=innerHeight; cv.width=W*DPR; cv.height=H*DPR; g.setTransform(DPR,0,0,DPR,0,0); }
+addEventListener('resize', resize); resize();
+
+/* ---------- 소리 (Web Audio, 오르골 같은 종소리) ---------- */
+let ac, master, verb;
+function initAudio(){
+  if (ac) return;
+  ac = new (window.AudioContext||window.webkitAudioContext)();
+  const comp = ac.createDynamicsCompressor(); comp.connect(ac.destination);
+  master = ac.createGain(); master.gain.value = 0.55; master.connect(comp);
+  verb = ac.createConvolver();
+  const len = ac.sampleRate*2.2, buf = ac.createBuffer(2,len,ac.sampleRate);
+  for (let c=0;c<2;c++){ const d=buf.getChannelData(c); for(let i=0;i<len;i++) d[i]=(Math.random()*2-1)*Math.pow(1-i/len,3); }
+  verb.buffer = buf; const vg = ac.createGain(); vg.gain.value = 0.28; verb.connect(vg); vg.connect(comp);
+}
+function play(i){
+  if (!ac) return;
+  const t = ac.currentTime, f = FREQ[i];
+  const env = ac.createGain(); env.connect(master); env.connect(verb);
+  env.gain.setValueAtTime(0.0001,t); env.gain.exponentialRampToValueAtTime(0.38,t+0.006); env.gain.exponentialRampToValueAtTime(0.0001,t+1.7);
+  [[f,'sine',1],[f*2.003,'sine',0.25],[f*3.01,'triangle',0.08]].forEach(([fr,type,amp])=>{
+    const o = ac.createOscillator(), a = ac.createGain();
+    o.type=type; o.frequency.value=fr; a.gain.value=amp; o.connect(a); a.connect(env); o.start(t); o.stop(t+1.8);
+  });
+}
+
+/* ---------- 상태 ---------- */
+let mode = null, tips = TIPS_ALL, showZones = true, landmarker = null, lastVT = -1;
+const fingers = new Map();   // key -> {x,y,zone,lastT,seen}
+const touches = new Map();   // pointerId -> {x,y}
+const blooms = [], sparks = [], garden = [];
+const butterflies = Array.from({length:4},(_,i)=>({x:Math.random(),y:0.2+Math.random()*0.4,ph:Math.random()*6,sp:0.00004+Math.random()*0.00005,dir:i%2?1:-1}));
+let noteCount = 0, recent = [];
+
+function zoneOf(x){ return Math.max(0,Math.min(7,Math.floor(x/W*8))); }
+
+function trigger(f, now){
+  recent = recent.filter(t=>now-t<120);
+  if (recent.length>=5) return;            // 한꺼번에 너무 많이 울리지 않게
+  recent.push(now);
+  play(f.zone); noteCount++;
+  blooms.push({x:f.x,y:f.y,z:f.zone,t:now});
+  for (let k=0;k<7;k++) sparks.push({x:f.x,y:f.y,vx:(Math.random()-.5)*3,vy:-Math.random()*3-0.5,t:now,c:COLOR[f.zone]});
+  const zw = W/8;
+  garden.push({x:f.zone*zw+zw*(0.15+Math.random()*0.7),h:50+Math.random()*Math.min(170,H*0.22),z:f.zone,t:now,bend:(Math.random()-.5)*30});
+  if (garden.length>90) garden.shift();
+  if (noteCount===12) $('caption').classList.remove('hide');
+}
+
+function updateFinger(key,x,y,now){
+  const z = zoneOf(x);
+  let f = fingers.get(key);
+  if (!f){ f={x,y,zone:z,lastT:0,seen:now}; fingers.set(key,f); if (y<H*0.92) trigger(f,now); f.lastT=now; }
+  else {
+    f.x += (x-f.x)*0.6; f.y += (y-f.y)*0.6; f.seen = now;
+    const nz = zoneOf(f.x);
+    if (nz!==f.zone && now-f.lastT>90){ f.zone=nz; f.lastT=now; trigger(f,now); }
+  }
+}
+
+/* ---------- 손 인식 (MediaPipe) ---------- */
+async function startCamera(){
+  setStatus('카메라를 켜는 중…');
+  try{
+    const stream = await navigator.mediaDevices.getUserMedia({video:{facingMode:'user',width:{ideal:1280},height:{ideal:720}},audio:false});
+    video.srcObject = stream; await video.play();
+  }catch(e){ console.log(e); setStatus('이 화면에서는 카메라를 쓸 수 없어서 터치 모드로 바꿨어요. 화면을 손가락으로 쓸어 보세요.'); mode='touch'; setTimeout(()=>setStatus(''),6000); return; }
+  setStatus('손 인식 준비 중… (처음엔 10초쯤 걸려요)');
+  try{
+    const V = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.21';
+    const { HandLandmarker, FilesetResolver } = await import(V+'/vision_bundle.mjs');
+    const fs = await FilesetResolver.forVisionTasks(V+'/wasm');
+    const opts = d => ({baseOptions:{modelAssetPath:'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task',delegate:d},runningMode:'VIDEO',numHands:2});
+    try{ landmarker = await HandLandmarker.createFromOptions(fs,opts('GPU')); }
+    catch(_){ landmarker = await HandLandmarker.createFromOptions(fs,opts('CPU')); }
+    setStatus('준비 완료! 손을 흔들어 보세요 🌱'); setTimeout(()=>setStatus(''),3500);
+  }catch(e){ console.log(e); setStatus('손 인식 프로그램을 불러오지 못했어요. 인터넷 연결을 확인해 주세요. (터치는 계속 돼요)'); }
+}
+
+function coverRect(){
+  const vw=video.videoWidth||16, vh=video.videoHeight||9, s=Math.max(W/vw,H/vh);
+  const dw=vw*s, dh=vh*s; return {dw,dh,ox:(W-dw)/2,oy:(H-dh)/2};
+}
+
+function detect(now){
+  if (!landmarker || video.readyState<2 || video.currentTime===lastVT) return;
+  lastVT = video.currentTime;
+  let res; try{ res = landmarker.detectForVideo(video, now); }catch(e){ return; }
+  const r = coverRect();
+  (res.landmarks||[]).forEach((hand,h)=>{
+    tips.forEach(ti=>{
+      const p = hand[ti];
+      updateFinger(`h${h}-${ti}`, W-(r.ox+p.x*r.dw), r.oy+p.y*r.dh, now);
+    });
+  });
+}
+
+/* ---------- 터치 ---------- */
+cv.addEventListener('pointerdown',e=>{ if(!mode) return; touches.set(e.pointerId,{x:e.clientX,y:e.clientY}); cv.setPointerCapture?.(e.pointerId); });
+cv.addEventListener('pointermove',e=>{ if(touches.has(e.pointerId)) touches.set(e.pointerId,{x:e.clientX,y:e.clientY}); });
+['pointerup','pointercancel','pointerleave'].forEach(n=>cv.addEventListener(n,e=>touches.delete(e.pointerId)));
+
+/* ---------- 그리기 ---------- */
+function emoji(ch,x,y,size,alpha=1){ g.globalAlpha=alpha; g.font=`${size}px "Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif`; g.textAlign='center'; g.textBaseline='middle'; g.fillText(ch,x,y); g.globalAlpha=1; }
+
+function stem(x0,y0,x1,y1,color,w=3,alpha=1){
+  g.globalAlpha=alpha; g.strokeStyle=color; g.lineWidth=w; g.lineCap='round';
+  g.shadowColor=color; g.shadowBlur=10;
+  g.beginPath(); g.moveTo(x0,y0);
+  const my=(y0+y1)/2; g.bezierCurveTo(x0,my,x1+(x0-x1)*0.5,my-(y0-y1)*0.15,x1,y1); g.stroke();
+  g.shadowBlur=0; g.globalAlpha=1;
+}
+
+function drawBackground(now){
+  if (mode==='camera' && video.readyState>=2){
+    const r=coverRect(); g.save(); g.translate(W,0); g.scale(-1,1); g.drawImage(video,r.ox,r.oy,r.dw,r.dh); g.restore();
+    const grd=g.createLinearGradient(0,H*0.6,0,H); grd.addColorStop(0,'rgba(0,0,0,0)'); grd.addColorStop(1,'rgba(10,20,40,.35)'); g.fillStyle=grd; g.fillRect(0,0,W,H);
+  } else {
+    const grd=g.createLinearGradient(0,0,0,H); grd.addColorStop(0,'#141a45'); grd.addColorStop(0.65,'#24346b'); grd.addColorStop(1,'#2b5f3f'); g.fillStyle=grd; g.fillRect(0,0,W,H);
+    g.fillStyle='rgba(255,255,255,.7)';
+    for(let i=0;i<40;i++){ const sx=(i*137.5%100)/100*W, sy=(i*61.3%55)/100*H; const a=0.3+0.3*Math.sin(now/700+i); g.globalAlpha=a; g.fillRect(sx,sy,2,2); }
+    g.globalAlpha=1;
+  }
+}
+
+function drawZones(){
+  if (!showZones) return;
+  const zw=W/8;
+  for(let i=0;i<8;i++){
+    g.fillStyle=COLOR[i]; g.globalAlpha=0.10; g.fillRect(i*zw,H-46,zw,46); g.globalAlpha=1;
+    if (i) { g.strokeStyle='rgba(255,255,255,.12)'; g.lineWidth=1; g.beginPath(); g.moveTo(i*zw,0); g.lineTo(i*zw,H); g.stroke(); }
+    g.fillStyle=COLOR[i]; g.font='bold 18px "Gowun Dodum",sans-serif'; g.textAlign='center'; g.textBaseline='middle';
+    g.fillText(NOTES[i], i*zw+zw/2, H-23);
+  }
+}
+
+function frame(now){
+  requestAnimationFrame(frame);
+  if (!mode) return;
+  if (mode==='camera') detect(now);
+  touches.forEach((p,id)=>updateFinger('p'+id,p.x,p.y,now));
+  for (const [k,f] of fingers) if (now-f.seen>220) fingers.delete(k);
+
+  drawBackground(now);
+  drawZones();
+
+  // 정원에 남은 꽃
+  garden.forEach(fl=>{
+    const grow=Math.min(1,(now-fl.t)/600), top=H-fl.h*grow, sway=Math.sin(now/1300+fl.x)*4;
+    stem(fl.x,H+4,fl.x+fl.bend*grow+sway,top,COLOR[fl.z],2.2,0.85);
+    emoji(FLOWER[fl.z],fl.x+fl.bend*grow+sway,top,18+10*grow,0.95);
+  });
+
+  // 손끝까지 자라는 꽃줄기
+  fingers.forEach(f=>{
+    const base = f.x + Math.sin(f.x*0.05)*30;
+    stem(base,H+6,f.x,f.y+14,COLOR[f.zone],3.2);
+    emoji(FLOWER[f.zone],f.x,f.y,34);
+  });
+
+  // 피어나는 꽃
+  for (let i=blooms.length-1;i>=0;i--){
+    const b=blooms[i], a=(now-b.t)/1400; if(a>1){blooms.splice(i,1);continue;}
+    emoji(FLOWER[b.z],b.x,b.y-40*a,34+46*Math.sin(Math.min(1,a*2)*Math.PI/2),1-a);
+    g.strokeStyle=COLOR[b.z]; g.globalAlpha=(1-a)*0.7; g.lineWidth=3; g.beginPath(); g.arc(b.x,b.y,20+70*a,0,Math.PI*2); g.stroke(); g.globalAlpha=1;
+  }
+  // 반짝이
+  for (let i=sparks.length-1;i>=0;i--){
+    const s=sparks[i], a=(now-s.t)/900; if(a>1){sparks.splice(i,1);continue;}
+    s.x+=s.vx; s.y+=s.vy; s.vy+=0.05;
+    emoji('✨',s.x,s.y,14,1-a);
+  }
+  // 나비
+  butterflies.forEach(b=>{
+    b.x+=b.sp*16*b.dir; if(b.x>1.05) b.x=-0.05; if(b.x<-0.05) b.x=1.05;
+    const y=(b.y+Math.sin(now/900+b.ph)*0.05)*H, flap=0.75+0.25*Math.abs(Math.sin(now/120+b.ph));
+    g.save(); g.translate(b.x*W,y); g.scale(flap*(b.dir>0?-1:1),1); emoji('🦋',0,0,24,0.9); g.restore();
+  });
+}
+requestAnimationFrame(frame);
+
+/* ---------- 버튼 ---------- */
+function setStatus(t){ $('status').textContent=t; }
+function begin(m){
+  initAudio(); ac.resume?.();
+  $('start').classList.add('hide'); $('bar').classList.remove('hide');
+  mode=m; if (m==='camera') startCamera();
+  else { setStatus('화면을 손가락으로 쓸어 보세요. 여러 손가락도 돼요!'); setTimeout(()=>setStatus(''),4000); }
+}
+$('goCam').onclick=()=>begin('camera');
+$('goTouch').onclick=()=>begin('touch');
+$('bFinger').onclick=e=>{ tips = tips===TIPS_ALL?TIPS_INDEX:TIPS_ALL; fingers.clear(); e.target.textContent = tips===TIPS_ALL?'손가락: 모두':'손가락: 검지만'; };
+$('bZones').onclick=e=>{ showZones=!showZones; e.target.textContent = showZones?"칸 숨기기":"칸 보이기"; };
+$('bClear').onclick=()=>{ garden.length=0; noteCount=0; $('caption').classList.add('hide'); };
+$('bFull').onclick=async()=>{ try{ document.fullscreenElement? await document.exitFullscreen() : await document.documentElement.requestFullscreen(); }catch(e){ setStatus('이 화면에서는 전체 화면을 쓸 수 없어요.'); setTimeout(()=>setStatus(''),2500);} };
+</script>
+</body>
+</html>
